@@ -1,0 +1,263 @@
+"use client";
+import React, { useState, useEffect } from "react";
+import Link from "next/link";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import { toast } from "sonner";
+
+import {
+  fetchInternationalTrips,
+  createDestination,
+  updateDestination,
+  deleteDestination,
+} from "@/lib/api";
+
+import FileUploader from "@/app/components/FileUploader";
+
+export default function InternationalTrips() {
+  const [destinations, setDestinations] = useState([]);
+  const [selectedImages, setSelectedImages] = useState([]);
+  const [editingId, setEditingId] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [showAll, setShowAll] = useState(false);
+
+  const token =
+    typeof window !== "undefined" ? localStorage.getItem("token") : null;
+
+  // Default values
+  const initialForm = {
+    name: "",
+    slug: "",
+    description: "",
+    category: "international", // auto-fill
+    images: [],
+    isActive: true,
+  };
+
+  const [form, setForm] = useState(initialForm);
+
+  // Load data
+  const loadInternationalTrips = async () => {
+    setLoading(true);
+    const data = await fetchInternationalTrips();
+    setDestinations(data);
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    loadInternationalTrips();
+  }, []);
+
+  // Auto-slug
+  useEffect(() => {
+    if (!form.name) return;
+
+    if (!window.__manualSlugChange) {
+      const newSlug = form.name
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+
+      updateField("slug", newSlug);
+    }
+  }, [form.name]);
+
+  const updateField = (key, value) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+  };
+
+  // Submit form
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+
+    if (!form.name) return toast.error("Name is required");
+    if (!form.description) return toast.error("Description required");
+
+    let uploadedImageUrls = [];
+
+    // Upload new images
+    if (selectedImages.length > 0) {
+      const formData = new FormData();
+      selectedImages.forEach((img) => formData.append("file", img));
+
+      const uploadRes = await fetch("/api/upload", {
+        method: "POST",
+        body: formData,
+      });
+
+      const uploadData = await uploadRes.json();
+
+      if (!uploadRes.ok) {
+        return toast.error(uploadData.error || "Image upload failed");
+      }
+
+      uploadedImageUrls = uploadData.paths || [];
+    }
+
+    // Merge images
+    const finalData = {
+      ...form,
+      images: [...form.images, ...uploadedImageUrls],
+    };
+
+    let res;
+
+    if (editingId) {
+      res = await updateDestination(editingId, finalData, token);
+    } else {
+      res = await createDestination(finalData, token);
+    }
+
+    if (res.ok) {
+      toast.success(editingId ? "Updated!" : "Created!");
+
+      setForm(initialForm);
+      setSelectedImages([]);
+      setEditingId(null);
+      loadInternationalTrips(); // FIXED
+    } else {
+      toast.error(res.data.error || "Something went wrong");
+    }
+  };
+
+  // Edit data
+  const handleEdit = (dest) => {
+    setEditingId(dest._id);
+    setForm({
+      name: dest.name || "",
+      slug: dest.slug || "",
+      description: dest.description || "",
+      category: dest.category || "international",
+      images: dest.images || [],
+      isActive: dest.isActive ?? true,
+    });
+
+    setSelectedImages([]);
+  };
+
+  // Delete
+  const handleDelete = async (id) => {
+    if (!confirm("Delete this destination?")) return;
+
+    const res = await deleteDestination(id, token);
+    if (res.ok) {
+      toast.success("Deleted");
+      loadInternationalTrips();
+    } else {
+      toast.error(res.data.error || "Error deleting");
+    }
+  };
+
+  return (
+    <div className="p-6 max-w-7xl mx-auto">
+      <div className="flex items-center justify-between">
+        <h1 className="text-3xl font-bold mb-6">Manage International Trips</h1>
+        <Link href="/admin/dashboard" className="px-4 py-2 bg-blue-600 text-white rounded">
+          Go to Dashboard
+        </Link>
+      </div>
+
+      {/* LIST */}
+      <div className="bg-white shadow rounded p-4 mb-8">
+        <h2 className="text-xl font-semibold mb-4">All International Destinations</h2>
+
+        {loading ? (
+          <p className="text-center">Loading...</p>
+        ) : destinations.length === 0 ? (
+          <p className="text-center text-gray-500">No destinations yet.</p>
+        ) : (
+          <>
+            {(showAll ? destinations : destinations.slice(0, 2)).map((d) => (
+              <div key={d._id} className="flex justify-between border-b py-3 items-center">
+                <div>
+                  <p className="font-bold">{d.name}</p>
+                  <p className="text-xs text-gray-500">{d.slug}</p>
+                </div>
+
+                <div className="space-x-2">
+                  <button onClick={() => handleEdit(d)} className="px-3 py-1 bg-yellow-500 text-white rounded">
+                    Edit
+                  </button>
+
+                  <button onClick={() => handleDelete(d._id)} className="px-3 py-1 bg-red-600 text-white rounded">
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+
+            <button
+              onClick={() => setShowAll(!showAll)}
+              className="mt-4 px-4 py-2 bg-gray-200 rounded"
+            >
+              {showAll ? "Show Less" : "Show All"}
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* FORM */}
+      <div className="bg-white shadow-lg rounded p-6">
+        <h2 className="text-2xl font-semibold mb-4">
+          {editingId ? "Edit Destination" : "Add New Destination"}
+        </h2>
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Name */}
+          <input
+            type="text"
+            placeholder="Destination Name (e.g: Europe, Thailand)"
+            value={form.name}
+            onChange={(e) => updateField("name", e.target.value)}
+            className="w-full p-2 border rounded"
+          />
+
+          {/* Slug */}
+          <input
+            type="text"
+            placeholder="Slug"
+            value={form.slug}
+            onChange={(e) => {
+              window.__manualSlugChange = true;
+              updateField("slug", e.target.value);
+            }}
+            className="w-full p-2 border rounded"
+          />
+
+          {/* Description */}
+          <textarea
+            placeholder="Description"
+            value={form.description}
+            onChange={(e) => updateField("description", e.target.value)}
+            className="w-full p-2 border rounded"
+            rows={4}
+          />
+
+          {/* Images */}
+          <FileUploader
+            label="Upload Images"
+            multiple={true}
+            existingImages={form.images}
+            onFilesSelected={(files) => setSelectedImages(files)}
+            onExistingImagesChange={(imgs) => updateField("images", imgs)}
+          />
+
+          {/* Active */}
+          <div className="flex items-center gap-3 mt-4">
+            <Checkbox
+              id="active"
+              checked={form.isActive}
+              onCheckedChange={(v) => updateField("isActive", !!v)}
+            />
+            <Label htmlFor="active">Active Destination</Label>
+          </div>
+
+          <button type="submit" className="px-8 py-2 bg-blue-600 text-white rounded mt-4">
+            {editingId ? "Update Destination" : "Create Destination"}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
